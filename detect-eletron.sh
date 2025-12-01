@@ -4,6 +4,17 @@ set -euo pipefail
 scan_dirs=("/Applications" "$HOME/Applications")
 scan_dirs+=("$@")
 
+tmp=$(mktemp)
+sorted_tmp=$(mktemp)
+cleanup(){ rm -f "$tmp" "$sorted_tmp"; }
+trap cleanup EXIT
+
+add_app() {
+  local app="$1"
+  [[ -d "$app" ]] || return
+  printf "%s\n" "$app" >>"$tmp"
+}
+
 is_electron_app() {
   local app="$1"
   [[ -d "$app/Contents/Frameworks/Electron Framework.framework" ]] && return 0
@@ -15,16 +26,23 @@ is_electron_app() {
   return 1
 }
 
-declare -a found
+# Spotlight
+if command -v mdfind >/dev/null; then
+  while IFS= read -r app; do add_app "$app"; done < <(
+    mdfind 'kMDItemCFBundleIdentifier == "com.electron*" || kMDItemCFBundleIdentifier == "com.github.electron*" || kMDItemCFBundleExecutable == "Electron"'
+  )
+fi
+
+# 文件特征
 for dir in "${scan_dirs[@]}"; do
   [[ -d "$dir" ]] || continue
   while IFS= read -r app; do
-    if is_electron_app "$app"; then
-      found+=("$app")
-    fi
+    is_electron_app "$app" && add_app "$app"
   done < <(find "$dir" -maxdepth 2 -name "*.app" -prune 2>/dev/null)
 done
 
-printf "检测到 %d 个 Electron 应用：\n" "${#found[@]}"
-printf "%s\n" "${found[@]}"
-
+sort -u "$tmp" > "$sorted_tmp"
+count=$(wc -l < "$sorted_tmp" | tr -d ' ')
+printf "检测到 %s 个 Electron 应用：\n" "$count"
+printf "Detected %s Electron apps:\n" "$count"   # 新增英文行
+cat "$sorted_tmp"
